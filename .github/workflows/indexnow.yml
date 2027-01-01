@@ -1,0 +1,45 @@
+name: Notify IndexNow after website updates
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - index.html
+      - sitemap.xml
+      - .github/workflows/indexnow.yml
+permissions: {}
+concurrency:
+  group: indexnow-main
+  cancel-in-progress: true
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Wait for the published site and notify IndexNow
+        env:
+          INDEXNOW_KEY: 4ef77ae0c39be356e9286b02d1fe4db8
+        shell: bash
+        run: |
+          set -euo pipefail
+          site=https://dunesgreens.github.io/
+          expected=https://raw.githubusercontent.com/dunesgreens/dunesgreens.github.io/$GITHUB_SHA/index.html
+          curl --fail --silent --show-error --location --retry 2 "$expected" -o /tmp/expected.html
+          ready=false
+          for attempt in $(seq 1 18); do
+            if key=$(curl -fsSL "${site}${INDEXNOW_KEY}.txt?v=${GITHUB_SHA}") && [ "$key" = "$INDEXNOW_KEY" ] && curl -fsSL "${site}?v=${GITHUB_SHA}" -o /tmp/live.html && cmp -s /tmp/expected.html /tmp/live.html; then
+              ready=true
+              break
+            fi
+            sleep 15
+          done
+          if [ "$ready" != true ]; then
+            echo "Website deployment was not verified; no URL submitted."
+            exit 1
+          fi
+          status=$(curl -sS -o /tmp/indexnow-response -w '%{http_code}' --get https://api.indexnow.org/indexnow --data-urlencode "url=$site" --data-urlencode "key=$INDEXNOW_KEY")
+          echo "IndexNow HTTP status: $status"
+          case "$status" in
+            200|202) echo "IndexNow accepted the homepage notification." ;;
+            *) echo "IndexNow did not accept the notification."; exit 1 ;;
+          esac
